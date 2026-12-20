@@ -28,6 +28,8 @@ const DOCK_LEN = SIZE.dock * 0.85;
 const DOCK_HALF_W = SIZE.dock * 0.2;
 
 const WORLD_R = 2600;
+// Centro máximo da ilha: ilha + doca + espaço para o barco ficam dentro do mundo
+const ISLAND_LIM = WORLD_R - ISLAND_R - SIZE.dock - 2 * BOAT_R;
 const ZOOM_PLAY = 1.15;
 const INTRO_TIME = 1.6;
 const SEA_STEP = 4;                 // s por grau de rotação
@@ -214,7 +216,7 @@ function makeIslands() {
   for (const d of defs) {
     let x = 0, y = 0;
     for (let tries = 0; ; tries++) {
-      const a = rand(0, TAU), r = Math.sqrt(Math.random()) * WORLD_R * 0.8;
+      const a = rand(0, TAU), r = Math.sqrt(Math.random()) * ISLAND_LIM;
       x = Math.cos(a) * r; y = Math.sin(a) * r;
       const ok = Math.hypot(x, y) > ISLAND_R + SIZE.dock + 600 &&
         G.islands.every(o => Math.hypot(o.x - x, o.y - y) > minD) &&
@@ -319,15 +321,38 @@ const STORY = [
   { text: 'Era uma vez um capitão pirata muito arrogante e muito mal que matou todos os tripulantes.' },
   { text: 'Isso deixou a Calipso muito brava.', img: 'calipso' },
   { text: 'E transformou você no próprio barco, destinado a vagar sozinho e perdido no grande mar. ' +
-      'Recrute novos tripulantes e depois mostre pra Calipso que você aprendeu a lição.', img: 'barco1', btn: 'Começar' },
+      'Recrute novos tripulantes e depois mostre pra Calipso que você aprendeu a lição.', img: 'barco1' },
+  { text: 'Cada tripulante tem um poder:', btn: 'Começar', img: [
+    { img: 'hmespada', name: 'Espadachim', power: 'protege o navio' },
+    { img: 'hmlupa', name: 'Vigia', power: 'aumenta a visão' },
+    { img: 'hmapa', name: 'Cartógrafo', power: 'sabe o caminho' },
+    { img: 'hmluz', name: 'Mago', power: 'cria torres de luz' },
+  ] },
 ];
 let popupAction = null;
 
 function openPopup(text, btn, img, action) {
-  const g = popupArt.getContext('2d');
-  g.clearRect(0, 0, popupArt.width, popupArt.height);
+  const list = Array.isArray(img);
+  const cell = 180, w = list ? cell * img.length : cell, h = list ? cell + 60 : cell;
+  popupArt.width = w; popupArt.height = h;
+  popupArt.style.width = w + 'px'; popupArt.style.height = h + 'px';
+  popupArt.style.maxWidth = '100%';
   popupArt.style.display = img ? 'block' : 'none';
-  if (img) { g.imageSmoothingQuality = 'high'; g.drawImage(masters[img], 0, 0, popupArt.width, popupArt.height); }
+  const g = popupArt.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  if (list) {
+    g.fillStyle = '#000'; g.textAlign = 'center'; g.textBaseline = 'top';
+    img.forEach((c, i) => {
+      const x = i * cell;
+      g.drawImage(masters[c.img], x + 15, 0, cell - 30, cell - 30);
+      g.font = 'bold 20px "Comic Sans MS", cursive';
+      g.fillText(c.name, x + cell / 2, cell - 24);
+      g.font = '17px "Comic Sans MS", cursive';
+      g.fillText(c.power, x + cell / 2, cell + 4);
+    });
+  } else if (img) {
+    g.drawImage(masters[img], 0, 0, w, h);
+  }
   // A imagem fica abaixo do texto nos popups da história
   popupText.after(popupArt);
   popupText.textContent = text;
@@ -398,8 +423,9 @@ function update(dt) {
     if (isl.retarget <= 0) { isl.target = rand(ISLAND_MIN_SPEED, ISLAND_MAX_SPEED); isl.retarget = rand(2, 5); }
     isl.speed += (isl.target - isl.speed) * Math.min(1, dt);
     isl.x += cx * isl.speed * dt; isl.y += cy * isl.speed * dt;
-    const d = Math.hypot(isl.x, isl.y), lim = WORLD_R + ISLAND_R + SIZE.dock;
-    if (d > lim) { const f = -(lim - 5) / d; isl.x *= f; isl.y *= f; }
+    // Ao sair do mundo, reaparece do lado oposto, ainda dentro
+    const d = Math.hypot(isl.x, isl.y);
+    if (d > ISLAND_LIM) { const f = -(ISLAND_LIM - 5) / d; isl.x *= f; isl.y *= f; }
   }
   const minIsl = 2 * (ISLAND_R + SIZE.dock);
   for (let i = 0; i < G.islands.length; i++) {
@@ -411,6 +437,10 @@ function update(dt) {
         a.x -= dx * p; a.y -= dy * p; c.x += dx * p; c.y += dy * p;
       }
     }
+  }
+  for (const isl of G.islands) {
+    const d = Math.hypot(isl.x, isl.y);
+    if (d > ISLAND_LIM) { isl.x *= ISLAND_LIM / d; isl.y *= ISLAND_LIM / d; }
   }
 
   // Colisões do barco com ilhas e docas
@@ -507,7 +537,8 @@ function update(dt) {
   }
 
   // Câmera: barco livre dentro de metade do raio da vinheta
-  const dz = vignetteRadius() / 2 / (U * G.zoom);
+  // Zona livre do barco: metade do raio da vinheta base (não cresce com o Vigia)
+  const dz = SIZE.boat;
   const ex = b.x - G.cam.x, ey = b.y - G.cam.y, ed = Math.hypot(ex, ey);
   if (ed > dz) { const s = (ed - dz) / ed; moveCamera(ex * s, ey * s); }
 }
