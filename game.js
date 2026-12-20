@@ -34,15 +34,18 @@ const SEA_STEP = 4;                 // s por grau de rotação
 const WAVE_SPEED = 40;              // px/s das ondas na direção do mar
 const RECRUIT_FLY = 0.35;           // s para o recruta voar até o barco
 const ANIM = 0.3;
-const BOAT_MIN = 65, BOAT_MAX = 130;
+const BOAT_MIN = 84.5, BOAT_MAX = 169;
 const MONSTER_SPEED = 40;
 const KNOCK = 80, KNOCK_TIME = 0.2, INVULN = 1.5;
 const LIGHT_SPEED = 200, LIGHT_EVERY = 10;
 const ISLAND_MIN_SPEED = 4, ISLAND_MAX_SPEED = 20;
 const WHEEL_MAX = Math.PI;          // leme gira até ±180°
 const WHEEL_KEY_SPEED = Math.PI * 1.2;
-const TURN_RATE = Math.PI / 2;      // rad/s com leme no máximo
-const VORTEX_SPIN = Math.PI;
+const TURN_RATE = Math.PI / 8;      // rad/s com leme no máximo
+const VORTEX_SPIN = -Math.PI;       // anti-horário
+const TOWER_COLORS = ['#ffe14d', '#ff5c8a', '#5cff9d', '#5cc8ff', '#c77dff'];
+const TRAIL_EVERY = 0.4;            // s entre amostras do minimapa
+const TRAIL_LIFE = 30;              // s até a região vista sumir do minimapa
 const SEA_COLOR = '#14306b';
 const HM_TYPES = ['hmapa', 'hmespada', 'hmlupa', 'hmluz'];
 
@@ -176,6 +179,7 @@ function newGame() {
     ocean: { x: 0, y: 0 },
     crew: [],
     islands: [], vortices: [], monsters: [], lights: [], flyers: [],
+    trail: [], trailT: 0, towerCount: 0,
   };
   makeVortices();
   makeIslands();
@@ -251,7 +255,11 @@ window.addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k === 'a' || k === 'arrowleft') keys.left = true;
   else if (k === 'd' || k === 'arrowright') keys.right = true;
-  else if ((k === 'enter' || k === ' ') && G && G.phase === 'title' && ready) startIntro();
+  else if ((k === 'enter' || k === ' ') && G && ready && !e.repeat) {
+    e.preventDefault();
+    if (!popup.classList.contains('hidden') && popupAction) popupAction();
+    else if (G.phase === 'title') startStory();
+  }
 });
 window.addEventListener('keyup', e => {
   const k = e.key.toLowerCase();
@@ -267,7 +275,7 @@ canvas.addEventListener('pointerdown', e => {
   if (!ready || !G) return;
   if (G.phase === 'title') {
     const t = titleSizes();
-    if (Math.abs(e.clientX - W / 2) < t.jogar * 0.42 && Math.abs(e.clientY - H / 2) < t.jogar * 0.17) startIntro();
+    if (Math.abs(e.clientX - W / 2) < t.jogar * 0.42 && Math.abs(e.clientY - H / 2) < t.jogar * 0.17) startStory();
     return;
   }
   if (G.phase !== 'play') return;
@@ -298,36 +306,57 @@ const endDrag = () => { drag = null; };
 canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
 
-function startIntro() { G.phase = 'intro'; G.introT = 0; canvas.style.cursor = 'default'; }
+function startStory() { G.phase = 'story'; G.titleAlpha = 0; canvas.style.cursor = 'default'; showStory(0); }
+function startIntro() {
+  G.phase = 'intro'; G.introT = 0; hidePopup();
+  // Compensa o deslocamento do centro da vista para as ondas não "pularem".
+  const d = -barH / 2 / (U * G.zoom), c = Math.cos(G.seaAngle), s = Math.sin(G.seaAngle);
+  G.ocean.x += d * s; G.ocean.y += d * c;
+}
 
 // ---------- Popups ----------
+const STORY = [
+  { text: 'Era uma vez um capitão pirata muito arrogante e muito mal que matou todos os tripulantes.' },
+  { text: 'Isso deixou a Calipso muito brava.', img: 'calipso' },
+  { text: 'E transformou você no próprio barco, destinado a vagar sozinho e perdido no grande mar. ' +
+      'Recrute novos tripulantes e depois mostre pra Calipso que você aprendeu a lição.', img: 'barco1', btn: 'Começar' },
+];
+let popupAction = null;
+
+function openPopup(text, btn, img, action) {
+  const g = popupArt.getContext('2d');
+  g.clearRect(0, 0, popupArt.width, popupArt.height);
+  popupArt.style.display = img ? 'block' : 'none';
+  if (img) { g.imageSmoothingQuality = 'high'; g.drawImage(masters[img], 0, 0, popupArt.width, popupArt.height); }
+  // A imagem fica abaixo do texto nos popups da história
+  popupText.after(popupArt);
+  popupText.textContent = text;
+  popupBtn.textContent = btn;
+  popupAction = action;
+  popup.classList.remove('hidden');
+}
+function showStory(i) {
+  const s = STORY[i];
+  const last = i === STORY.length - 1;
+  openPopup(s.text, s.btn || 'Próximo', s.img, last ? startIntro : () => showStory(i + 1));
+}
 function showPopup(kind) {
   G.phase = 'popup';
   drag = null;
-  const g = popupArt.getContext('2d');
-  g.clearRect(0, 0, popupArt.width, popupArt.height);
-  g.imageSmoothingQuality = 'high';
-  if (kind === 'win') {
-    g.drawImage(masters.calipso, 0, 0, popupArt.width, popupArt.height);
-    popupText.textContent = 'Calipso aceita o arrependimento do capitão.';
-    popupBtn.textContent = 'Retirar maldição';
-  } else {
-    g.drawImage(masters.monstro1, 0, 0, popupArt.width, popupArt.height);
-    popupText.textContent = 'O monstro afundou o barco...';
-    popupBtn.textContent = 'Começar do zero';
-  }
-  popup.classList.remove('hidden');
+  if (kind === 'win') openPopup('Calipso aceita o arrependimento do capitão.', 'Retirar maldição', 'calipso', newGame);
+  else openPopup('O monstro afundou o barco...', 'Começar do zero', 'monstro1', newGame);
 }
 function hidePopup() { popup.classList.add('hidden'); }
-popupBtn.addEventListener('click', () => newGame());
+popupBtn.addEventListener('click', () => { if (popupAction) popupAction(); });
 
 // ---------- Atualização ----------
-function vignetteTarget() { return 2 * SIZE.boat * U * G.zoom * (1 + 0.5 * G.lupaK); }
+function vignetteTarget() { return 2 * SIZE.boat * U * G.zoom * (1 + 1.1 * G.lupaK); }
 function vignetteRadius() {
   const full = Math.hypot(W, H);
   return full + (vignetteTarget() - full) * G.vigK;
 }
-function viewCenter() { return { x: W / 2, y: H / 2 - barH / 2 * G.barK }; }
+// A vinheta já nasce centralizada na área de jogo final (acima da barra).
+function viewCenter() { return { x: W / 2, y: H / 2 - (G.phase === 'title' || G.phase === 'story' ? 0 : barH / 2) }; }
 
 function update(dt) {
   if (G.phase === 'popup') return;
@@ -340,12 +369,12 @@ function update(dt) {
     G.introT += dt;
     const k = ease(Math.min(1, G.introT / INTRO_TIME));
     G.zoom = 1 + (ZOOM_PLAY - 1) * k;
-    G.vigK = k; G.barK = k;
-    G.titleAlpha = Math.max(0, 1 - G.introT / 0.4);
+    G.vigK = k;
     if (G.introT >= INTRO_TIME) G.phase = 'play';
     return;
   }
   if (G.phase !== 'play') return;
+  if (G.barK < 1) G.barK = Math.min(1, G.barK + dt / 0.4);
 
   const b = G.boat;
   const cx = dirX(G.seaAngle), cy = dirY(G.seaAngle);
@@ -403,7 +432,10 @@ function update(dt) {
       isl.hm = null;
       syncMonsters();
     }
-    if (touchDock && !isl.tower && has('hmluz')) { isl.tower = true; isl.lightT = 0; }
+    if (touchDock && !isl.tower && has('hmluz')) {
+      isl.tower = true; isl.lightT = 0;
+      isl.color = TOWER_COLORS[G.towerCount++ % TOWER_COLORS.length];
+    }
     if (isl.calipso && (touchIsland || touchDock) && G.crew.length === HM_TYPES.length) { showPopup('win'); return; }
   }
 
@@ -411,12 +443,7 @@ function update(dt) {
   const bd = Math.hypot(b.x, b.y), bl = WORLD_R - BOAT_R;
   if (bd > bl) { b.x *= bl / bd; b.y *= bl / bd; }
 
-  // Vórtices: voltam à posição do pentágono, mas não sobem em ilhas
-  for (const v of G.vortices) {
-    const hx = v.hx - v.x, hy = v.hy - v.y, hd = Math.hypot(hx, hy);
-    if (hd > 0.5) { const s = Math.min(hd, 80 * dt) / hd; v.x += hx * s; v.y += hy * s; }
-    pushOutOfIslands(v, VORTEX_R);
-  }
+  // Vórtices ficam fixos no mapa
   if (b.vlock >= 0) {
     const v = G.vortices[b.vlock];
     if (Math.hypot(v.x - b.x, v.y - b.y) > VORTEX_R + BOAT_R) b.vlock = -1;
@@ -454,6 +481,14 @@ function update(dt) {
       }
     }
   }
+
+  // Minimapa: amostras da região vista, que expiram com o tempo
+  G.trailT -= dt;
+  if (G.trailT <= 0) {
+    G.trailT = TRAIL_EVERY;
+    G.trail.push({ x: G.cam.x, y: G.cam.y, r: vignetteRadius() / (U * G.zoom), t: G.t });
+  }
+  while (G.trail.length && G.t - G.trail[0].t > TRAIL_LIFE) G.trail.shift();
 
   // Torres e luzes
   for (let i = G.flyers.length - 1; i >= 0; i--) {
@@ -525,7 +560,7 @@ function draw(now) {
   const sc = U * G.zoom;
   const rv = vignetteRadius();
   drawOcean(view);
-  if (G.phase !== 'title') drawWorld(now, view, sc, rv);
+  if (G.phase !== 'title' && G.phase !== 'story') drawWorld(now, view, sc, rv);
   drawHud(now);
 
   if (G.titleAlpha > 0) {
@@ -544,6 +579,8 @@ function drawWorld(now, view, sc, rv) {
   const visR = Math.min(rv, Math.hypot(W, H)) / sc;
   const visible = (x, y, r) => Math.hypot(x - G.cam.x, y - G.cam.y) < visR + r;
 
+  // Durante a abertura da vinheta só o mar e o barco aparecem
+  if (G.phase !== 'intro') {
   // Borda do mundo
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.strokeStyle = 'rgba(20,50,80,.55)'; ctx.lineWidth = 10 * sc;
@@ -571,6 +608,7 @@ function drawWorld(now, view, sc, rv) {
   for (const m of G.monsters) {
     if (visible(m.x, m.y, SIZE.monster)) drawSpr(monImg, toX(m.x), toY(m.y), SIZE.monster * sc, 0);
   }
+  }
 
   const b = G.boat;
   if (!(b.inv > 0 && Math.floor(now * 10) % 2)) {
@@ -597,11 +635,12 @@ function drawWorld(now, view, sc, rv) {
 
   // Luz das torres (visível na escuridão)
   if (G.lights.length) {
-    ctx.strokeStyle = 'rgba(255,225,77,.9)'; ctx.lineWidth = Math.max(3, 6 * sc);
+    ctx.lineWidth = Math.max(3, 6 * sc);
     const diag = Math.hypot(W, H);
     for (const l of G.lights) {
       const x = toX(l.isl.x), y = toY(l.isl.y), r = l.r * sc;
       if (Math.abs(Math.hypot(x - view.x, y - view.y) - r) > diag) continue;
+      ctx.strokeStyle = l.isl.color;
       ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
     }
   }
@@ -622,10 +661,63 @@ function drawHud() {
     drawSpr(spr.bussola, x0, y, s, Math.atan2(cal.x - G.boat.x, G.boat.y - cal.y));
     drawSpr(spr[G.crew.length + 'hm'], x0 + s * 1.05, y, s, 0);
   }
+  const mm = drawMinimap(top);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = '#666'; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
   ctx.font = Math.round(16 * Math.max(U, 0.7)) + 'px "Comic Sans MS", cursive';
-  ctx.fillText('A / D ou arraste o leme', W - 16, H - 10);
+  ctx.fillText('A / D ou arraste o leme', mm.x - mm.r - 16, H - 10);
+}
+
+// Minimapa fixo (norte para cima): só mostra o que foi visto recentemente + ilhas com torre.
+function drawMinimap(top) {
+  const r = barH * 0.42, x = W - r - barH * 0.12, y = top + barH / 2;
+  const k = r / WORLD_R;
+  const mx = wx => x + wx * k, my = wy => y + wy * k;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#0b0f1a';
+  ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+  ctx.save();
+  ctx.clip();
+  ctx.fillStyle = SEA_COLOR;
+  // Alfa de uma posição = maior "frescor" entre as amostras que a cobrem
+  const seenAlpha = (px, py) => {
+    let a = 0;
+    for (const p of G.trail) {
+      if (Math.hypot(px - p.x, py - p.y) < p.r) a = Math.max(a, 1 - (G.t - p.t) / TRAIL_LIFE);
+    }
+    return a;
+  };
+  for (const p of G.trail) {
+    ctx.globalAlpha = Math.max(0, 1 - (G.t - p.t) / TRAIL_LIFE);
+    ctx.beginPath(); ctx.arc(mx(p.x), my(p.y), Math.max(1.5, p.r * k), 0, TAU); ctx.fill();
+  }
+  ctx.fillStyle = '#9fb4d9';
+  for (const v of G.vortices) {
+    const a = seenAlpha(v.x, v.y);
+    if (a <= 0) continue;
+    ctx.globalAlpha = a;
+    ctx.beginPath(); ctx.arc(mx(v.x), my(v.y), Math.max(1.5, VORTEX_R * k * 1.5), 0, TAU); ctx.fill();
+  }
+  const ir = Math.max(2.5, ISLAND_R * k);
+  for (const isl of G.islands) {
+    const a = isl.tower ? 1 : seenAlpha(isl.x, isl.y);
+    if (a <= 0) continue;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = isl.tower ? isl.color : '#fff';
+    ctx.beginPath(); ctx.arc(mx(isl.x), my(isl.y), ir, 0, TAU); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  const b = G.boat, bs = Math.max(4, r * 0.08);
+  const co = Math.cos(b.h), si = Math.sin(b.h);
+  ctx.setTransform(co * dpr, si * dpr, -si * dpr, co * dpr, mx(b.x) * dpr, my(b.y) * dpr);
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, -bs); ctx.lineTo(bs * 0.6, bs * 0.7); ctx.lineTo(-bs * 0.6, bs * 0.7); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.restore();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.strokeStyle = '#000'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+  return { x, r };
 }
 
 function drawLoading() {
